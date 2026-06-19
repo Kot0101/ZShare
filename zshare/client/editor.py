@@ -11,6 +11,7 @@ from zshare.common.text_ops import TextOp
 class CodeEditor(QPlainTextEdit):
     local_edit = Signal(object)
     cursor_changed = Signal(int, int)
+    save_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -19,8 +20,9 @@ class CodeEditor(QPlainTextEdit):
         self.setStyleSheet("QPlainTextEdit { font-family: Consolas, 'JetBrains Mono', monospace; font-size: 13px; }")
         self.highlighter = PythonHighlighter(self.document())
         self._applying_remote = False
+        self._remote_cursors: dict[str, tuple[str, int, tuple[int, int] | None]] = {}
         self.cursorPositionChanged.connect(self._emit_cursor)
-        QShortcut(QKeySequence.Save, self, activated=lambda: None)
+        QShortcut(QKeySequence.Save, self, activated=self.save_requested.emit)
 
     def set_snapshot(self, text: str) -> None:
         self._applying_remote = True
@@ -75,15 +77,27 @@ class CodeEditor(QPlainTextEdit):
         self._applying_remote = False
 
     def show_remote_cursor(self, client_id: str, name: str, cursor: int, selection: tuple[int, int] | list[int] | None) -> None:
+        normalized_selection = tuple(selection) if selection else None
+        self._remote_cursors[client_id] = (name, cursor, normalized_selection)
+        self._render_remote_cursors()
+
+    def _render_remote_cursors(self) -> None:
         selections = []
-        extra = QTextEdit.ExtraSelection()
-        extra.cursor = QTextCursor(self.document())
-        extra.cursor.setPosition(max(0, min(cursor, len(self.toPlainText()))))
-        if selection:
-            extra.cursor.setPosition(selection[0]); extra.cursor.setPosition(selection[1], QTextCursor.KeepAnchor)
-        extra.format.setBackground(QColor(80, 250, 123, 90))
-        extra.format.setToolTip(name)
-        selections.append(extra)
+        text_length = len(self.toPlainText())
+        palette = [QColor(80, 250, 123, 90), QColor(139, 233, 253, 90), QColor(255, 184, 108, 90)]
+        for index, (client_id, (name, cursor, selection)) in enumerate(sorted(self._remote_cursors.items())):
+            extra = QTextEdit.ExtraSelection()
+            extra.cursor = QTextCursor(self.document())
+            safe_cursor = max(0, min(cursor, text_length))
+            extra.cursor.setPosition(safe_cursor)
+            if selection:
+                start = max(0, min(selection[0], text_length))
+                end = max(0, min(selection[1], text_length))
+                extra.cursor.setPosition(start)
+                extra.cursor.setPosition(end, QTextCursor.KeepAnchor)
+            extra.format.setBackground(palette[index % len(palette)])
+            extra.format.setToolTip(name or client_id)
+            selections.append(extra)
         self.setExtraSelections(selections)
 
     def _emit_cursor(self) -> None:
